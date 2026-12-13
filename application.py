@@ -1,10 +1,14 @@
+"""Графический интерфейс эмулятора."""
+
 import tkinter as tk
-from sys import exit
+
 
 class Application:
 
     def __init__(self, terminal):
         self.root = tk.Tk()
+        self._closed = False
+        self.root.protocol("WM_DELETE_WINDOW", self.exit)
         self.root.title("Враженко Даниил Олегович")
         self.root.geometry("800x600")
         self.root.resizable(False, False)
@@ -21,6 +25,7 @@ class Application:
         self.input.bind("<Return>", self.read)
         self.terminal = terminal
         self.terminal.link(self)
+        self.input.focus_set()
 
     def read(self, event):
         line = self.input.get().strip()
@@ -31,10 +36,10 @@ class Application:
         else:
             self.print("", "input")
 
-    def print(self, text, type):
-        color_tag = "input" if type == "input" else "command" if type == "command" else "error"
+    def print(self, text, output_type):
+        color_tag = "input" if output_type == "input" else "command" if output_type == "command" else "error"
         self.output.config(state=tk.NORMAL)
-        if type == "input":
+        if output_type == "input":
             self.output.insert(tk.END, f"{self.terminal.username}:~{self.terminal.path}${text}\n", color_tag)
         else:
             self.output.insert(tk.END, f"{text}\n", color_tag)
@@ -42,8 +47,13 @@ class Application:
         self.output.see(tk.END)
 
     def run(self):
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            self.exit()
 
     def exit(self):
-        self.root.destroy()
-        exit()
+        """Закрывает окно и возвращает управление вызывающему коду."""
+        if not self._closed:
+            self._closed = True
+            self.root.destroy()

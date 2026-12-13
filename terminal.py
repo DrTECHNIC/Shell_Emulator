@@ -1,8 +1,9 @@
 """Обработка команд виртуальной оболочки."""
 
 import shlex
-from tarfile import TarFile, TarInfo, TarError
-from time import time
+from tarfile import TarFile, TarError
+
+from filesystem import VirtualFileSystem
 
 
 class Terminal:
@@ -10,6 +11,7 @@ class Terminal:
         self.username = name
         self.fs_path = fs_path
         self.filesystem = file_system
+        self.vfs = VirtualFileSystem(fs_path, file_system)
         self.path = ""
         self.application = None
 
@@ -51,61 +53,15 @@ class Terminal:
             return False
         return True
 
-    def _entries(self):
-        """Индекс записей TAR, включая неявные родительские директории."""
-        entries = {"": None}
-        for member in self.filesystem.getmembers():
-            parts = member.name.split("/")
-            # Некорректные имена архива не становятся виртуальными путями.
-            if member.name.startswith("/") or ".." in parts or "\0" in member.name:
-                continue
-            parts = [part for part in parts if part not in ("", ".")]
-            if not parts:
-                continue
-            for length in range(1, len(parts)):
-                entries.setdefault("/".join(parts[:length]), None)
-            entries["/".join(parts)] = member
-        return entries
-
-    @staticmethod
-    def _is_directory(entries, path):
-        return path in entries and (entries[path] is None or entries[path].isdir())
-
-    def _resolve_path(self, path, entries):
-        """Разрешает POSIX-путь; переход выше корня оставляет пользователя в корне."""
-        if not path or "\0" in path:
-            raise ValueError("Некорректный путь.")
-        parts = [] if path.startswith("/") else self.path.strip("/").split("/")
-        parts = [part for part in parts if part]
-        for component in path.split("/"):
-            current = "/".join(parts)
-            if not self._is_directory(entries, current):
-                raise ValueError(f"Директория не найдена: /{current}")
-            if component == "..":
-                if parts:
-                    parts.pop()
-            elif component not in ("", "."):
-                parts.append(component)
-        return "/".join(parts)
-
     def ls(self, args):
         if not self._check_args(args, 0, 1, "ls [путь]"):
             return
         try:
-            entries = self._entries()
-            path = self._resolve_path(args[0], entries) if args else self.path.rstrip("/")
-            if path not in entries:
-                raise ValueError("Файл или директория не найдены.")
-            if self._is_directory(entries, path):
-                prefix = path + "/" if path else ""
-                names = {name[len(prefix):].split("/", 1)[0] for name in entries
-                         if name.startswith(prefix) and name != path}
-                output = "\n".join(sorted(names - {""}))
-            else:
-                output = args[0] if args else path
-            self.application.print(output, "command")
+            output = self.vfs.list_path(self.path, args[0] if args else None)
         except (OSError, TarError, ValueError) as exc:
             self._error(str(exc))
+        else:
+            self.application.print(output, "command")
 
     def cd(self, args):
         if not self._check_args(args, 0, 1, "cd [путь]"):
@@ -113,11 +69,7 @@ class Terminal:
         if not args:
             return ""
         try:
-            entries = self._entries()
-            path = self._resolve_path(args[0], entries)
-            if not self._is_directory(entries, path):
-                raise ValueError("Директория не найдена.")
-            return path + "/" if path else ""
+            return self.vfs.directory_path(self.path, args[0])
         except (OSError, TarError, ValueError) as exc:
             self._error(str(exc))
             return None
@@ -126,18 +78,7 @@ class Terminal:
         if not self._check_args(args, 1, 1, "touch <путь>"):
             return
         try:
-            entries = self._entries()
-            path = self._resolve_path(args[0], entries)
-            if path in entries:
-                member = entries[path]
-                if member is not None and member.isfile():
-                    # По заданию touch создаёт файл, не меняя существующее содержимое.
-                    return
-                raise ValueError("Указанный путь не является обычным файлом.")
-            member = TarInfo(path)
-            member.mtime = int(time())
-            self.filesystem.addfile(member)
-            self.filesystem.fileobj.flush()
+            self.vfs.touch(self.path, args[0])
         except (OSError, TarError, ValueError) as exc:
             self._error(str(exc))
 
@@ -145,18 +86,8 @@ class Terminal:
         if not self._check_args(args, 1, 1, "cat <путь>"):
             return
         try:
-            entries = self._entries()
-            path = self._resolve_path(args[0], entries)
-            if path not in entries:
-                raise ValueError("Файл не найден в архиве.")
-            member = entries[path]
-            if member is None or not member.isfile():
-                raise ValueError("Указанный путь не является обычным файлом.")
-            # TAR открыт для добавления; для чтения нужен отдельный дескриптор.
-            self.filesystem.fileobj.flush()
-            with TarFile.open(self.fs_path, "r:") as reader:
-                with reader.extractfile(member.name) as source:
-                    content = source.read().decode("UTF-8")
-            self.application.print(content, "command")
+            content = self.vfs.read_text(self.path, args[0])
         except (OSError, TarError, ValueError, KeyError) as exc:
             self._error(str(exc))
+        else:
+            self.application.print(content, "command")
