@@ -1,0 +1,64 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: '3.11'
+          - os: ubuntu-24.04
+            python: '3.13'
+          - os: ubuntu-24.04
+            python: '3.14'
+          - os: windows-2022
+            python: '3.14'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check syntax
+        run: python -m compileall -q application.py filesystem.py main.py terminal.py test.py test_application.py test_filesystem.py test_startup.py
+      - name: Install virtual display
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if command -v Xvfb >/dev/null && command -v xvfb-run >/dev/null && command -v xauth >/dev/null; then
+            exit 0
+          fi
+          # Only Ubuntu sources are needed for these packages.
+          apt_options=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y xvfb xauth
+      - name: Run tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a python -c "import tkinter; root = tkinter.Tk(); root.destroy()"
+          xvfb-run -a python -m coverage run -m pytest -v
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          python -c "import tkinter; root = tkinter.Tk(); root.destroy()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m coverage run -m pytest -v
+      - name: Check coverage
+        run: python -m coverage report -m
