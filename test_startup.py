@@ -137,3 +137,16 @@ def test_gui_returns_to_caller(config, close_by_command):
             app.exit()  # повторный вызов не разрушает окно повторно
         finally:
             app.exit()
+
+
+def test_main_entry_point(tmp_path, monkeypatch, capsys):
+    import runpy
+    import sys
+    from pathlib import Path
+
+    main_file = Path(__file__).with_name("main.py")
+    monkeypatch.setattr(sys, "argv", [str(main_file), str(tmp_path / "missing.json")])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_path(str(main_file), run_name="__main__")
+    assert exc.value.code == 1
+    assert "Ошибка запуска" in capsys.readouterr().err
